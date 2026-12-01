@@ -48,6 +48,36 @@ async function readRawBody(req) {
   return Buffer.concat(chunks);
 }
 
+
+const MAX_DIRECT_BYTES = 50 * 1024 * 1024; // Supabase bucket chegarasi: 50 MB
+
+async function register(sb, uid, { filename, folder, path, size }) {
+  const insertData = { user_id: uid, filename, storage_path: path, size };
+  if (folder) insertData.folder = folder;
+  const { data: inserted, error: dbErr } = await sb
+    .from(TABLE)
+    .insert(insertData)
+    .select("id, is_public, public_token, expires_at")
+    .single();
+  if (dbErr) throw new Error(dbErr.message);
+
+  const tokenShare = crypto.randomBytes(16).toString("hex");
+  const stillValid =
+    inserted.is_public &&
+    inserted.public_token &&
+    (!inserted.expires_at || new Date(inserted.expires_at) > new Date());
+  let shareToken = inserted.public_token;
+  if (!stillValid) {
+    const { error } = await sb
+      .from(TABLE)
+      .update({ is_public: true, public_token: tokenShare, expires_at: null })
+      .eq("id", inserted.id);
+    if (error) throw new Error(error.message);
+    shareToken = tokenShare;
+  }
+  return `${APP_URL}/?share=${shareToken}`;
+}
+
 export default async function handler(req, res) {
   if (req.method === "OPTIONS") {
     res.setHeader("Access-Control-Allow-Origin", "*");
@@ -96,6 +126,67 @@ export default async function handler(req, res) {
       return;
     }
 
+    const action = (params.get("action") || "").toLowerCase();
+
+    // --- 1-qadam: to'g'ridan-to'g'ri Supabase'ga yuklash uchun imzolangan URL ---
+    if (action === "init") {
+      const size = Number(req.headers["x-size"] || params.get("size") || 0);
+      if (size > MAX_DIRECT_BYTES) {
+        res.status(413).json({ error: `file too large (max ${MAX_DIRECT_BYTES / 1048576} MB)` });
+        return;
+      }
+      const safeNameInit = filename.replace(/[^a-zA-Z0-9_.\-]/g, "_");
+      const pathInit = `${uid}/${Date.now()}_${safeNameInit}`;
+      const { data: signed, error: signErr } = await sb.storage
+        .from(BUCKET)
+        .createSignedUploadUrl(pathInit);
+      if (signErr) throw new Error(signErr.message);
+      res.status(200).json({
+        ok: true,
+        path: pathInit,
+        upload_url: signed.signedUrl,
+        content_type: getContentType(filename),
+      });
+      return;
+    }
+
+    // --- 2-qadam: fayl yuklangach bazaga yozish va ochiq link berish ---
+    if (action === "finalize") {
+      const pathFin = (req.headers["x-path"] || params.get("path") || "").toString().trim();
+      if (!pathFin || !pathFin.startsWith(`${uid}/`) || pathFin.includes("..")) {
+        res.status(400).json({ error: "invalid path" });
+        return;
+      }
+      const cut = pathFin.lastIndexOf("/");
+      const dir = pathFin.slice(0, cut);
+      const base = pathFin.slice(cut + 1);
+      const { data: listed, error: listErr } = await sb.storage
+        .from(BUCKET)
+        .list(dir, { search: base, limit: 20 });
+      if (listErr) throw new Error(listErr.message);
+      const obj = (listed || []).find((o) => o.name === base);
+      if (!obj) {
+        res.status(400).json({ error: "file not found in storage (upload first)" });
+        return;
+      }
+      const sizeFin = Number(obj.metadata && obj.metadata.size) || 0;
+      let shareUrlFin;
+      try {
+        shareUrlFin = await register(sb, uid, { filename, folder, path: pathFin, size: sizeFin });
+      } catch (e) {
+        await sb.storage.from(BUCKET).remove([pathFin]).catch(() => {});
+        throw e;
+      }
+      res.status(200).json({
+        ok: true,
+        filename,
+        bytes: sizeFin,
+        folder: folder || null,
+        link: shareUrlFin,
+      });
+      return;
+    }
+
     const buffer = await readRawBody(req);
     if (!buffer.length) {
       res.status(400).json({ error: "empty body" });
@@ -109,35 +200,12 @@ export default async function handler(req, res) {
     });
     if (upErr) throw new Error(upErr.message);
 
-    const insertData = {
-      user_id: uid,
+    const shareUrl = await register(sb, uid, {
       filename,
-      storage_path: path,
+      folder,
+      path,
       size: buffer.length,
-    };
-    if (folder) insertData.folder = folder;
-    const { data: inserted, error: dbErr } = await sb
-      .from(TABLE)
-      .insert(insertData)
-      .select("id, is_public, public_token, expires_at")
-      .single();
-    if (dbErr) throw new Error(dbErr.message);
-
-    const tokenShare = crypto.randomBytes(16).toString("hex");
-    const stillValid =
-      inserted.is_public &&
-      inserted.public_token &&
-      (!inserted.expires_at || new Date(inserted.expires_at) > new Date());
-    let shareToken = inserted.public_token;
-    if (!stillValid) {
-      const { error } = await sb
-        .from(TABLE)
-        .update({ is_public: true, public_token: tokenShare, expires_at: null })
-        .eq("id", inserted.id);
-      if (error) throw new Error(error.message);
-      shareToken = tokenShare;
-    }
-    const shareUrl = `${APP_URL}/?share=${shareToken}`;
+    });
     res.status(200).json({
       ok: true,
       filename,
