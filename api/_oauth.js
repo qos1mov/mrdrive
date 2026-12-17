@@ -183,7 +183,8 @@ async function readBodyRaw(req) {
   if (req.body !== undefined && req.body !== null) {
     if (typeof req.body === "string") return req.body;
     if (Buffer.isBuffer(req.body)) return req.body.toString("utf8");
-    return JSON.stringify(req.body);
+    if (typeof req.body === "object") return req.body;
+    return String(req.body);
   }
   const chunks = [];
   for await (const c of req) chunks.push(c);
@@ -193,12 +194,20 @@ async function readBodyRaw(req) {
 export async function readFormOrJson(req) {
   const ct = String(req.headers["content-type"] || "").toLowerCase();
   const raw = await readBodyRaw(req);
-  if (!raw.trim()) return {};
+  if (raw && typeof raw === "object" && !Buffer.isBuffer(raw)) return raw;
+  const text = String(raw || "");
+  if (!text.trim()) return {};
   if (ct.includes("application/x-www-form-urlencoded")) {
-    const params = new URLSearchParams(raw);
-    return Object.fromEntries(params.entries());
+    return Object.fromEntries(new URLSearchParams(text).entries());
   }
-  return JSON.parse(raw);
+  try {
+    return JSON.parse(text);
+  } catch (err) {
+    if (text.includes("=")) {
+      return Object.fromEntries(new URLSearchParams(text).entries());
+    }
+    throw err;
+  }
 }
 
 export function verifyBearerAccessToken(req) {

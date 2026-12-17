@@ -119,3 +119,49 @@ describe("mrdrive OAuth 2.1 + PKCE", () => {
     assert.ok(text.includes("list_folders"));
   });
 });
+
+it("accepts Vercel pre-parsed req.body object on /api/oauth/token form-urlencoded", async () => {
+    const dcr = await fetch(`${baseUrl}/api/oauth/register`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ redirect_uris: ["https://claude.ai/api/mcp/auth_callback"] }),
+    });
+    const client = await dcr.json();
+    const verifier = "verifier-vercel-form-body-pre-parsed-12345678901234567890";
+    const challenge = crypto.createHash("sha256").update(verifier).digest("base64url");
+    const code = signStateless({
+      typ: "code",
+      jti: "jti_vercel_form_obj",
+      cid: client.client_id,
+      uri: "https://claude.ai/api/mcp/auth_callback",
+      cc: challenge,
+      scope: "mcp",
+      uid: "00000000-0000-0000-0000-000000000001",
+      uname: "mr",
+      exp: Date.now() + 60_000,
+    });
+    const { default: handler } = await import("../api/oauth.js");
+    let status = 0;
+    let raw = "";
+    const req = {
+      method: "POST",
+      url: "/api/oauth/token",
+      headers: { "content-type": "application/x-www-form-urlencoded", host: "mrdrive.vercel.app" },
+      body: {
+        grant_type: "authorization_code",
+        client_id: client.client_id,
+        redirect_uri: "https://claude.ai/api/mcp/auth_callback",
+        code,
+        code_verifier: verifier,
+      },
+    };
+    const res = {
+      setHeader() {},
+      writeHead(s) { status = s; },
+      end(chunk) { raw = String(chunk || ""); },
+    };
+    await handler(req, res);
+    assert.equal(status, 200);
+    const body = JSON.parse(raw);
+    assert.ok(body.access_token);
+  });
