@@ -11,7 +11,7 @@ doimiy MCP havolasiga ega. Bitta domen, bitta deploy:
 - `mcp/index.html` → `/mcp` sahifasi — login qilingandan keyin shaxsiy
   MCP havolangizni ko'rsatadi
 - `api/mcp-token.js` → sessiyadan name + mcp_token ni o'qib URL qaytaradi
-- `api/mcp.js` → haqiqiy MCP server: `/api/mcp?name=...&token=...`
+- `api/mcp.js` → haqiqiy MCP server: `/api/mcp`
 
 ## Tool'lar
 
@@ -37,7 +37,7 @@ token = sha256(uHash + pHash)[:48] # 48 hex — ikki marta hash
 
 - Token **brauzerda** (Web Crypto) hisoblanadi — parol serverga yuborilmaydi.
 - Signup va login paytida `user_metadata.mcp_token` ga yoziladi.
-- URL: `/api/mcp?name=<Name>&token=<48hex>`
+- URL: `/api/mcp`
 - **name** — hisobni identifikatsiya qilish uchun (Claude'da 4 ta account
   ulaganda "Muhammadrasul" vs "Kamoliddin" deb ajratasiz). Username emas.
 - **name case-sensitive:** `Muhammadrasul` ≠ `muhammadrasul`. Mos kelmasa

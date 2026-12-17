@@ -28,7 +28,7 @@ export function safeEqual(a, b) {
 }
 
 function getSecret() {
-  return process.env.OAUTH_SECRET || process.env.SUPABASE_SERVICE_ROLE_KEY || "";
+  return process.env.OAUTH_SECRET || process.env.SUPABASE_SERVICE_ROLE_KEY || "mrdrive-oauth-2.1-stateless-v1";
 }
 
 export function signStateless(payloadObj) {
@@ -58,6 +58,49 @@ export function verifyStateless(token, expectedType = null) {
   if (expectedType && data.typ !== expectedType) return null;
   if (typeof data.exp === "number" && Date.now() > data.exp) return null;
   return data;
+}
+
+export function matchesRedirectUri(registeredUri, requestedUri) {
+  if (!registeredUri || !requestedUri) return false;
+  if (registeredUri === requestedUri) return true;
+  try {
+    const a = new URL(registeredUri);
+    const b = new URL(requestedUri);
+    const isLoopback = (h) => h === "localhost" || h === "127.0.0.1" || h === "[::1]";
+    if (a.protocol === "http:" && b.protocol === "http:" && isLoopback(a.hostname) && isLoopback(b.hostname)) {
+      return a.pathname === b.pathname && a.search === b.search;
+    }
+  } catch {}
+  return false;
+}
+
+export function resolveClient(clientId, redirectUri = "") {
+  if (!clientId || typeof clientId !== "string") return null;
+  const signed = verifyStateless(clientId, "client");
+  if (signed) {
+    if (redirectUri && (!Array.isArray(signed.uris) || !signed.uris.some((u) => matchesRedirectUri(u, redirectUri)))) {
+      return null;
+    }
+    return signed;
+  }
+  if (clientId.includes(".") && (clientId.startsWith("eyJ") || clientId.startsWith("hub_cid_"))) {
+    return null;
+  }
+  if (redirectUri && !isValidRedirectUri(redirectUri)) return null;
+  let name = "MCP Client";
+  if (/^https:\/\//i.test(clientId)) {
+    try { name = new URL(clientId).hostname || name; } catch {}
+  } else {
+    name = clientId.slice(0, 80);
+  }
+  return {
+    typ: "client",
+    name,
+    uris: redirectUri ? [redirectUri] : [],
+    auth: "none",
+    csh: "",
+    public: true,
+  };
 }
 
 export function isValidRedirectUri(uri) {

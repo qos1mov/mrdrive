@@ -47,7 +47,7 @@ call_mcp() {
   token=$(read_token)
   body=$(jq -cn --arg t "$tool" --argjson a "$args" \
     '{jsonrpc:"2.0",id:1,method:"tools/call",params:{name:$t,arguments:$a}}')
-  resp=$(printf 'url = "%s"\n' "$(cfg_escape "$BASE/api/mcp?name=$NAME&token=$token")" |
+  resp=$(printf 'url = "%s"\nheader = "Authorization: Bearer %s"\n' "$(cfg_escape "$BASE/api/mcp")" "$(cfg_escape "$token")" |
     curl -sS --connect-timeout 15 --max-time 60 -K - -X POST \
       -H 'Content-Type: application/json' -H 'Accept: application/json, text/event-stream' \
       --data "$body") || die "Serverga ulanib bo'lmadi (internetni tekshiring)"

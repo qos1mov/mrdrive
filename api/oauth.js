@@ -8,6 +8,8 @@ import {
   signStateless,
   verifyStateless,
   isValidRedirectUri,
+  matchesRedirectUri,
+  resolveClient,
   verifyPkceS256,
   parseBasicAuth,
   getOrigin,
@@ -297,8 +299,8 @@ export default async function handler(req, res) {
   if (route === "/api/oauth/client") {
     const clientId = url.searchParams.get("client_id") || "";
     const redirectUri = url.searchParams.get("redirect_uri") || "";
-    const client = verifyStateless(clientId, "client");
-    if (!client || !Array.isArray(client.uris) || !client.uris.includes(redirectUri)) {
+    const client = resolveClient(clientId, redirectUri);
+    if (!client) {
       return sendJson(res, 400, { valid: false, error: "invalid_client", error_description: "Unknown client_id or redirect_uri" });
     }
     return sendJson(res, 200, {
@@ -331,8 +333,8 @@ export default async function handler(req, res) {
     const state = String(body.state || "");
     const codeChallenge = String(body.code_challenge || "");
     const codeChallengeMethod = String(body.code_challenge_method || "");
-    const client = verifyStateless(clientId, "client");
-    if (!client || !Array.isArray(client.uris) || !client.uris.includes(redirectUri)) {
+    const client = resolveClient(clientId, redirectUri);
+    if (!client) {
       return sendJson(res, 400, { error: "invalid_client", error_description: "Invalid client_id or redirect_uri" });
     }
     if (codeChallengeMethod !== "S256" || !/^[A-Za-z0-9_-]{43,128}$/.test(codeChallenge)) {
@@ -379,7 +381,7 @@ export default async function handler(req, res) {
     const basic = parseBasicAuth(req);
     const clientId = String(basic.clientId || body.client_id || "");
     const clientSecret = String(basic.clientSecret || body.client_secret || "");
-    const client = verifyStateless(clientId, "client");
+    const client = resolveClient(clientId);
     if (!client) {
       return sendJson(res, 401, { error: "invalid_client", error_description: "Invalid client_id" });
     }
@@ -395,7 +397,7 @@ export default async function handler(req, res) {
       const redirectUri = String(body.redirect_uri || "");
       const codeVerifier = String(body.code_verifier || "");
       const claims = verifyStateless(code, "code");
-      if (!claims || claims.cid !== clientId || claims.uri !== redirectUri || !claims.uid) {
+      if (!claims || claims.cid !== clientId || !matchesRedirectUri(claims.uri, redirectUri) || !claims.uid) {
         return sendJson(res, 400, { error: "invalid_grant", error_description: "Invalid or expired authorization code" });
       }
       if (!markCodeUsed(claims.jti)) {

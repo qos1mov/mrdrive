@@ -48,49 +48,7 @@ function generateToken() {
   return crypto.randomBytes(16).toString("hex");
 }
 
-/**
- * ?name= + ?token= orqali foydalanuvchini topadi.
- * - token: user_metadata.mcp_token bilan mos kelishi shart (48 hex)
- * - name:  user_metadata.name bilan ANIQ (case-sensitive) mos kelishi shart
- */
-async function resolveUserFromNameAndToken(name, token) {
-  if (!name || typeof name !== "string") {
-    throw new Error("MCP havolasida ?name= yo'q yoki bo'sh.");
-  }
-  if (!/^[0-9a-f]{48}$/i.test(token || "")) {
-    throw new Error(
-      "MCP havolasi noto'g'ri — token topilmadi yoki formati xato (48 hex belgi kerak)."
-    );
-  }
-  if (!SUPABASE_URL || !SUPABASE_SERVICE_ROLE_KEY) {
-    throw new Error(
-      "SUPABASE_URL yoki SUPABASE_SERVICE_ROLE_KEY environment variable topilmadi."
-    );
-  }
-
-  const sb = createClient(SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY, {
-    auth: { autoRefreshToken: false, persistSession: false },
-  });
-
-  // Security-definer RPC (setup-mcp-anon.sql) — no admin Auth API pagination.
-  const { data: uid, error } = await sb.rpc("resolve_mcp_user", {
-    p_name: name,
-    p_token: token.toLowerCase(),
-  });
-
-  if (error) {
-    throw new Error("Foydalanuvchini topib bo'lmadi: " + error.message);
-  }
-  if (!uid) {
-    throw new Error(
-      "MCP havolasi yaroqsiz — token/name topilmadi. /mcp sahifasidan qayta oling yoki qayta login qiling."
-    );
-  }
-
-  return { id: uid, name };
-}
-
-// name + token orqali user topiladi; service_role klient bilan ishlaymiz
+// OAuth 2.1 access token orqali user_id olinadi; service_role klient bilan ishlaymiz
 // va HAR BIR so'rovda aniq user_id bilan filtrlaymiz.
 async function getAuthedClient(userId, userName = "user") {
   if (!userId || typeof userId !== "string") {

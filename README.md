@@ -45,8 +45,7 @@ A simple HTML/JS/CSS drive app — Supabase auth + storage + Postgres.
 - `SUPABASE_ANON_KEY` can be public — security is enforced through RLS
 - `SUPABASE_SERVICE_ROLE_KEY` faqat Vercel env'da (serverda) — hech qachon frontendga qo'ymang
 - Each user can only see/delete their own files (the RLS policies guarantee this)
-- MCP ulanish: `https://mrdrive.vercel.app/api/mcp?name=<Name>&token=<48hex>`
-  Token = sha256(sha256(username)+sha256(password))[:48]
+- MCP ulanish (OAuth 2.1 + PKCE, hamma uchun bitta URL): `https://mrdrive.vercel.app/api/mcp`
 
 ## Updating the schema (if you installed earlier)
 
@@ -66,9 +65,7 @@ policies for the `files` table and the storage bucket (safe to run repeatedly).
 imkon beruvchi kichik MCP server bor — u xuddi shu Supabase `files`
 bucket'ni ishlatadi.
 
-Har bir hisob: `/api/mcp?name=<Name>&token=<48hex>`
-Token = sha256(sha256(username)+sha256(password))[:48] — brauzerda
-hisoblanadi, MCP_TOKEN_SECRET kerak emas. Name case-sensitive.
+Hamma uchun yagona umumiy MCP URL: `https://mrdrive.vercel.app/api/mcp` (OAuth 2.1 + PKCE).
 
 Batafsil: `mcp/README.md`.
 

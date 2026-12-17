@@ -387,21 +387,16 @@
     </div>
     <p class="sub" id="subline">MCP havolasini agent sozlamalariga qo‘ying.</p>
 
-    <div id="gate" class="gate" style="display:none;"></div>
-
-    <div id="content" style="display:none;">
-      <span class="badge" id="nameBadge"></span>
-      <label>MCP havola</label>
+    <div id="content">
+      <span class="badge">OAuth 2.1 + PKCE</span>
+      <label>Umumiy MCP havola (hamma uchun bitta)</label>
       <div class="urlbox">
         <button class="iconbtn" id="copyBtn" title="Nusxalash" type="button">
           <svg width="16" height="16" viewBox="0 0 24 24" fill="none"><rect x="9" y="9" width="11" height="11" rx="2" stroke="currentColor" stroke-width="1.8"/><path d="M5 15V5C5 4.44772 5.44772 4 6 4H15" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>
         </button>
-        <code id="mcpUrl">••••••••••••••••••••••••••••••••••••••••••••••••</code>
-        <button class="iconbtn" id="eyeBtn" title="Ko'rsatish" type="button">
-          <svg width="17" height="17" viewBox="0 0 24 24" fill="none" id="eyeIcon"><path d="M2 12C2 12 5.5 5 12 5C18.5 5 22 12 22 12C22 12 18.5 19 12 19C5.5 19 2 12 2 12Z" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/><circle cx="12" cy="12" r="3" stroke="currentColor" stroke-width="1.8"/></svg>
-        </button>
+        <code id="mcpUrl">https://mrdrive.vercel.app/api/mcp</code>
       </div>
-      <p class="hint">Faqat sizniki. Boshqaga bermang.</p>
+      <p class="hint">Havolada token yo'q — ulanishda OAuth 2.1 orqali MRdrive hisobingizga kirasiz.</p>
 
       <div class="steps">
         <h2>Qanday ulash</h2>
@@ -556,85 +551,19 @@
       });
     })();
 
-    (async function () {
-      const gateEl = document.getElementById("gate");
-      const contentEl = document.getElementById("content");
-      const subline = document.getElementById("subline");
-
-      function showGate(html) {
-        gateEl.innerHTML = html;
-        gateEl.style.display = "block";
-        contentEl.style.display = "none";
-      }
-
-      function showUrl(mcpUrl, name) {
-        gateEl.style.display = "none";
-        contentEl.style.display = "block";
-        document.getElementById("nameBadge").textContent = name || "";
-        if (name) subline.textContent = name + " uchun shaxsiy MCP ulanish";
-
-        const urlEl = document.getElementById("mcpUrl");
-        const eyeIcon = document.getElementById("eyeIcon");
-        const eyeBtn = document.getElementById("eyeBtn");
-        const copyBtn = document.getElementById("copyBtn");
-        const masked = "•".repeat(Math.min(mcpUrl.length, 48));
-        let revealed = false;
-
-        const EYE_OPEN = eyeIcon.innerHTML;
-        const EYE_CLOSED = '<path d="M3 3L21 21" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/><path d="M9.9 5.1C10.6 5 11.3 5 12 5C18.5 5 22 12 22 12C21.6 12.8 20.9 13.9 19.9 15" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/><path d="M6.2 6.9C3.6 8.8 2 12 2 12C2 12 5.5 19 12 19C13.6 19 15 18.6 16.2 18" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/><path d="M9.5 10.2C9.2 10.7 9 11.3 9 12C9 13.7 10.3 15 12 15C12.7 15 13.3 14.8 13.8 14.5" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>';
-
-        function render() {
-          urlEl.textContent = revealed ? mcpUrl : masked;
-          eyeIcon.innerHTML = revealed ? EYE_CLOSED : EYE_OPEN;
-          eyeBtn.title = revealed ? "Yashirish" : "Ko'rsatish";
-        }
-        render();
-
-        eyeBtn.onclick = () => { revealed = !revealed; render(); };
-        copyBtn.onclick = async () => {
-          try {
-            await navigator.clipboard.writeText(mcpUrl);
-            copyBtn.classList.add("copied");
-            setTimeout(() => copyBtn.classList.remove("copied"), 1200);
-          } catch (e) { /* ignore */ }
-        };
-      }
-
-      showGate('<div class="skeleton"></div>');
-
-      if (typeof SUPABASE_URL === "undefined" || !SUPABASE_URL || !window.supabase) {
-        showGate("<p>Server sozlamalari yuklanmadi.</p>");
-        return;
-      }
-
-      const sb = window.supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
-      const { data: { session } } = await sb.auth.getSession();
-
-      if (!session) {
-        subline.textContent = "Avval tizimga kiring.";
-        showGate(
-          "<p>MCP havolani ko‘rish uchun tizimga kiring.</p>" +
-          '<a class="btn" href="/login/">Kirish</a>'
-        );
-        return;
-      }
-
-      const meta = session.user.user_metadata || {};
-      const storedName = meta.name || meta.username || "";
-      const storedToken = meta.mcp_token || "";
-
-      if (storedToken && /^[0-9a-f]{48}$/i.test(storedToken) && storedName) {
-        const proto = location.protocol.replace(":", "");
-        const mcpUrl = proto + "://" + location.host + "/api/mcp?name=" +
-          encodeURIComponent(storedName) + "&token=" + storedToken;
-        showUrl(mcpUrl, storedName);
-        return;
-      }
-
-      showGate(
-        "<p>Token hali yo‘q. Username va parol bilan qayta kiring.</p>" +
-        '<a class="btn" href="/">MRdrive</a>'
-      );
+    (function () {
+      const proto = location.protocol.replace(":", "");
+      const mcpUrl = proto + "://" + location.host + "/api/mcp";
+      const urlEl = document.getElementById("mcpUrl");
+      const copyBtn = document.getElementById("copyBtn");
+      urlEl.textContent = mcpUrl;
+      copyBtn.onclick = async () => {
+        try {
+          await navigator.clipboard.writeText(mcpUrl);
+          copyBtn.classList.add("copied");
+          setTimeout(() => copyBtn.classList.remove("copied"), 1200);
+        } catch (e) {}
+      };
     })();
   </script>
 </body>
