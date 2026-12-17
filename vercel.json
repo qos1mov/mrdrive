@@ -10,6 +10,16 @@
   "rewrites": [
     { "source": "/video", "destination": "/video/index.html" },
     { "source": "/video/", "destination": "/video/index.html" },
-    { "source": "/f/(.*)", "destination": "/index.html" }
+    { "source": "/f/(.*)", "destination": "/index.html" },
+    { "source": "/.well-known/oauth-protected-resource", "destination": "/api/oauth?__route=/.well-known/oauth-protected-resource" },
+    { "source": "/.well-known/oauth-protected-resource/:path*", "destination": "/api/oauth?__route=/.well-known/oauth-protected-resource/:path*" },
+    { "source": "/.well-known/oauth-authorization-server", "destination": "/api/oauth?__route=/.well-known/oauth-authorization-server" },
+    { "source": "/.well-known/oauth-authorization-server/:path*", "destination": "/api/oauth?__route=/.well-known/oauth-authorization-server/:path*" },
+    { "source": "/.well-known/openid-configuration", "destination": "/api/oauth?__route=/.well-known/openid-configuration" },
+    { "source": "/oauth/authorize", "destination": "/api/oauth?__route=/oauth/authorize" },
+    { "source": "/oauth/register", "destination": "/api/oauth?__route=/oauth/register" },
+    { "source": "/oauth/token", "destination": "/api/oauth?__route=/oauth/token" },
+    { "source": "/oauth/revoke", "destination": "/api/oauth?__route=/oauth/revoke" },
+    { "source": "/api/oauth/:path*", "destination": "/api/oauth?__route=/api/oauth/:path*" }
   ]
 }

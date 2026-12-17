@@ -3,6 +3,7 @@ import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/
 import { createClient } from "@supabase/supabase-js";
 import { z } from "zod";
 import crypto from "crypto";
+import { verifyBearerAccessToken, getOrigin, applyCors } from "../../api/_oauth.js";
 
 // Public + service_role (faqat serverda, hech qachon frontendga qo'yilmaydi)
 const SUPABASE_URL = process.env.SUPABASE_URL;
@@ -91,12 +92,17 @@ async function resolveUserFromNameAndToken(name, token) {
 
 // name + token orqali user topiladi; service_role klient bilan ishlaymiz
 // va HAR BIR so'rovda aniq user_id bilan filtrlaymiz.
-async function getAuthedClient(name, token) {
-  const user = await resolveUserFromNameAndToken(name, token);
+async function getAuthedClient(userId, userName = "user") {
+  if (!userId || typeof userId !== "string") {
+    throw new Error("OAuth 2.1 access token ichida user_id topilmadi.");
+  }
+  if (!SUPABASE_URL || !SUPABASE_SERVICE_ROLE_KEY) {
+    throw new Error("SUPABASE_URL yoki SUPABASE_SERVICE_ROLE_KEY environment variable topilmadi.");
+  }
   const sb = createClient(SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY, {
     auth: { autoRefreshToken: false, persistSession: false },
   });
-  return { sb, user };
+  return { sb, user: { id: userId, name: userName } };
 }
 
 // Faylni (agar hali bo'lmasa) public qiladi va web ilovadagi kabi
@@ -145,7 +151,7 @@ async function findFileRow(sb, userId, filename, columns) {
   return row;
 }
 
-function buildServer(name, token) {
+function buildServer(userId, userName) {
   const server = new McpServer({ name: "mrdrive", version: "1.2.0" });
 
   // ---------------------------------------------------------------
@@ -170,7 +176,7 @@ function buildServer(name, token) {
         );
       }
 
-      const { sb, user } = await getAuthedClient(name, token);
+      const { sb, user } = await getAuthedClient(userId, userName);
       const buffer = Buffer.from(content_base64, "base64");
       const safeName = filename.replace(/[^a-zA-Z0-9_.\-]/g, "_");
       const path = `${user.id}/${Date.now()}_${safeName}`;
@@ -219,7 +225,7 @@ function buildServer(name, token) {
         .describe("Link amal qilish muddati, soniyalarda (default: muddatsiz)"),
     },
     async ({ filename, expires_in }) => {
-      const { sb, user } = await getAuthedClient(name, token);
+      const { sb, user } = await getAuthedClient(userId, userName);
       const row = await findFileRow(sb, user.id, filename, "id, is_public, public_token, expires_at");
       const shareUrl = await getOrCreateShareUrl(sb, row, expires_in || null);
       return { content: [{ type: "text", text: shareUrl }] };
@@ -234,7 +240,7 @@ function buildServer(name, token) {
       filename: z.string().describe("MRdrive'dagi fayl nomi"),
     },
     async ({ filename }) => {
-      const { sb, user } = await getAuthedClient(name, token);
+      const { sb, user } = await getAuthedClient(userId, userName);
       const row = await findFileRow(
         sb,
         user.id,
@@ -283,7 +289,7 @@ function buildServer(name, token) {
         .describe("Faqat shu papkadagi fayllarni ko'rsatish (ixtiyoriy). Bo'sh satr = papkasiz fayllar."),
     },
     async ({ folder }) => {
-      const { sb, user } = await getAuthedClient(name, token);
+      const { sb, user } = await getAuthedClient(userId, userName);
       let query = sb
         .from(TABLE)
         .select("filename, size, uploaded_at, folder, is_public, public_token, expires_at")
@@ -319,7 +325,7 @@ function buildServer(name, token) {
       filename: z.string().describe("O'chiriladigan fayl nomi"),
     },
     async ({ filename }) => {
-      const { sb, user } = await getAuthedClient(name, token);
+      const { sb, user } = await getAuthedClient(userId, userName);
       const row = await findFileRow(sb, user.id, filename, "id, storage_path");
 
       const { error: rmErr } = await sb.storage.from(BUCKET).remove([row.storage_path]);
@@ -342,7 +348,7 @@ function buildServer(name, token) {
         .describe("Maqsad papka nomi. Papkadan chiqarish uchun bo'sh satr (\"\") bering."),
     },
     async ({ filename, folder }) => {
-      const { sb, user } = await getAuthedClient(name, token);
+      const { sb, user } = await getAuthedClient(userId, userName);
       const row = await findFileRow(sb, user.id, filename, "id");
 
       if (folder) {
@@ -384,7 +390,7 @@ function buildServer(name, token) {
       filename: z.string().describe("Fayl nomi"),
     },
     async ({ filename }) => {
-      const { sb, user } = await getAuthedClient(name, token);
+      const { sb, user } = await getAuthedClient(userId, userName);
       const row = await findFileRow(sb, user.id, filename, "id");
 
       const { error } = await sb
@@ -408,7 +414,7 @@ function buildServer(name, token) {
         .describe("Yangi link amal qilish muddati, soniyalarda (default: muddatsiz)"),
     },
     async ({ filename, expires_in }) => {
-      const { sb, user } = await getAuthedClient(name, token);
+      const { sb, user } = await getAuthedClient(userId, userName);
       const row = await findFileRow(sb, user.id, filename, "id, is_public, public_token, expires_at");
       const shareUrl = await getOrCreateShareUrl(sb, row, expires_in || null, true);
       return { content: [{ type: "text", text: shareUrl }] };
@@ -424,7 +430,7 @@ function buildServer(name, token) {
     "MRdrive'dagi barcha papkalar ro'yxatini qaytaradi.",
     {},
     async () => {
-      const { sb, user } = await getAuthedClient(name, token);
+      const { sb, user } = await getAuthedClient(userId, userName);
       const { data, error } = await sb
         .from(FOLDERS_TABLE)
         .select("name, created_at")
@@ -448,7 +454,7 @@ function buildServer(name, token) {
       if (!trimmed) throw new Error("Papka nomi bo'sh bo'lishi mumkin emas.");
 
       // tashqi `name` = URL dagi foydalanuvchi nomi (shadowing tuzatildi)
-      const { sb, user } = await getAuthedClient(name, token);
+      const { sb, user } = await getAuthedClient(userId, userName);
 
       const { data: existing, error: exErr } = await sb
         .from(FOLDERS_TABLE)
@@ -478,7 +484,7 @@ function buildServer(name, token) {
       if (!trimmed) throw new Error("Papka nomi bo'sh bo'lishi mumkin emas.");
 
       // tashqi `name` = URL dagi foydalanuvchi nomi (shadowing tuzatildi)
-      const { sb, user } = await getAuthedClient(name, token);
+      const { sb, user } = await getAuthedClient(userId, userName);
 
       const { data: folder, error: fErr } = await sb
         .from(FOLDERS_TABLE)
@@ -509,25 +515,35 @@ function buildServer(name, token) {
 }
 
 export default async function handler(req, res) {
+  if (applyCors(req, res)) return;
+
   if (req.method !== "POST") {
     res.status(405).json({ error: "Faqat POST so'rovlar qabul qilinadi" });
     return;
   }
 
-  // Ko'p foydalanuvchi: ?name= (identifikatsiya, case-sensitive) + ?token=
-  // (username+parol dan ikki marta hash, 48 hex). Server siri yo'q.
-  const params = new URL(req.url, "http://localhost").searchParams;
-  const name = params.get("name");
-  const token = params.get("token");
-  if (!token || !name) {
+  const claims = verifyBearerAccessToken(req);
+  if (!claims || !claims.uid) {
+    const origin = getOrigin(req);
+    res.setHeader("WWW-Authenticate", `Bearer resource_metadata="${origin}/.well-known/oauth-protected-resource"`);
     res.status(401).json({
-      error:
-        "MCP havolasida ?name= va ?token= kerak. /mcp sahifasidan o'z shaxsiy havolangizni oling.",
+      error: "unauthorized",
+      error_description: "OAuth 2.1 Bearer access token required",
     });
     return;
   }
 
-  const server = buildServer(name, token);
+  const rl = checkRateLimit(req, claims.uid);
+  if (rl.blocked) {
+    res.status(429).json({
+      error: "rate_limited",
+      retryAfterMs: rl.retryAfterMs,
+      message: "Too many MCP requests. Retry later.",
+    });
+    return;
+  }
+
+  const server = buildServer(claims.uid, claims.uname || "user");
   const transport = new StreamableHTTPServerTransport({
     sessionIdGenerator: undefined,
   });
