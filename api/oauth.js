@@ -435,7 +435,7 @@ export default async function handler(req, res) {
     if (grantType === "refresh_token") {
       const rt = String(body.refresh_token || "");
       const claims = verifyStateless(rt, "refresh");
-      if (!claims || claims.cid !== clientId || !claims.uid) {
+      if (!claims || (clientId && claims.cid !== clientId) || !claims.uid) {
         return sendJson(res, 400, { error: "invalid_grant", error_description: "Invalid or expired refresh_token" });
       }
       const expiresIn = 3600;

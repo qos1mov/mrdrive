@@ -131,16 +131,24 @@ export function verifyPkceS256(verifier, challenge) {
   return safeEqual(computed, challenge);
 }
 
+function safeDecodeBasicField(s) {
+  try {
+    return decodeURIComponent(String(s).replace(/\+/g, " "));
+  } catch {
+    return String(s);
+  }
+}
+
 export function parseBasicAuth(req) {
   const auth = String(req.headers["authorization"] || "");
   if (!auth.toLowerCase().startsWith("basic ")) return { clientId: "", clientSecret: "" };
   try {
     const decoded = Buffer.from(auth.slice(6).trim(), "base64").toString("utf8");
     const idx = decoded.indexOf(":");
-    if (idx === -1) return { clientId: decodeURIComponent(decoded), clientSecret: "" };
+    if (idx === -1) return { clientId: safeDecodeBasicField(decoded), clientSecret: "" };
     return {
-      clientId: decodeURIComponent(decoded.slice(0, idx)),
-      clientSecret: decodeURIComponent(decoded.slice(idx + 1)),
+      clientId: safeDecodeBasicField(decoded.slice(0, idx)),
+      clientSecret: safeDecodeBasicField(decoded.slice(idx + 1)),
     };
   } catch {
     return { clientId: "", clientSecret: "" };
