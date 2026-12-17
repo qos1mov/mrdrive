@@ -50,7 +50,7 @@ function generateToken() {
 
 /**
  * Auth: Authorization: Bearer <mcp_token> (preferred) + X-MCP-Name,
- * or ?name=&token= for MCP clients that only support URL.
+ * OAuth 2.1 Bearer access token required.
  * User resolution: Postgres RPC public.resolve_mcp_user (security-definer).
  */
 const RATE = new Map(); // key -> { count, resetAt }
@@ -96,7 +96,7 @@ async function resolveUserFromNameAndToken(name, token) {
     throw new Error("MCP auth: name required (X-MCP-Name header or ?name=).");
   }
   if (!/^[0-9a-f]{48}$/i.test(token || "")) {
-    throw new Error("MCP auth: token must be 48 hex chars (Bearer or ?token=).");
+    throw new Error("MCP auth: token must be 48 hex chars (OAuth 2.1 Bearer).");
   }
   if (!SUPABASE_URL || !SUPABASE_SERVICE_ROLE_KEY) {
     throw new Error("SUPABASE_URL or SUPABASE_SERVICE_ROLE_KEY missing.");
