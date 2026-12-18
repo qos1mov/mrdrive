@@ -556,6 +556,34 @@ export default async function handler(req, res) {
 
   const claims = verifyBearerAccessToken(req);
   if (!claims || !claims.uid) {
+    // Legacy CLI (mrdrive v2 / cli/mrdrive): 48-hex MCP token + X-MCP-Name yoki ?name=&token=.
+    // OAuth 2.1 serveri uchun ushbu eski usul ham ochiq qoldiriladi, chunki /api/upload
+    // (yuklash) hali eski token bilan ishlaydi va CLI o'sha token bilan MCP ga ham
+    // murojaat qiladi.
+    try {
+      const { name, token } = extractAuth(req);
+      if (name && /^[0-9a-f]{48}$/i.test(token || "")) {
+        const user = await resolveUserFromNameAndToken(name, token);
+        const legacyClaims = {
+          uid: user.id,
+          uname: user.name,
+          scope: "mcp",
+        };
+        const legacyServer = buildServer(legacyClaims.uid, legacyClaims.uname || "user");
+        const legacyTransport = new StreamableHTTPServerTransport({
+          sessionIdGenerator: undefined,
+        });
+        res.on("close", () => {
+          legacyTransport.close();
+          legacyServer.close();
+        });
+        await legacyServer.connect(legacyTransport);
+        await legacyTransport.handleRequest(req, res, req.body);
+        return;
+      }
+    } catch {
+      // OAuth 2.1 Bearer access token required
+    }
     const origin = getOrigin(req);
     res.setHeader("WWW-Authenticate", `Bearer resource_metadata="${origin}/.well-known/oauth-protected-resource"`);
     res.status(401).json({

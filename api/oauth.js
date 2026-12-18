@@ -195,11 +195,25 @@ async function resolveUserFromApproveRequest(req, body) {
   const loginRaw = String(body.login || body.email || "").trim();
   const password = String(body.password || "");
   if (!loginRaw || !password) return null;
-  const email = loginRaw.includes("@") ? loginRaw : `${loginRaw.toLowerCase()}@mrdrive.local`;
-  const { data, error } = await sb.auth.signInWithPassword({ email, password });
-  if (error || !data?.user?.id) return null;
-  const meta = data.user.user_metadata || {};
-  return { id: data.user.id, name: meta.name || meta.username || loginRaw };
+  // MRdrive web-ilovasi (login/index.html) foydalanuvchini
+  // "mrdrive.{username}@gmail.com" ko'rinishidagi fake email bilan ro'yxatdan
+  // o'tkazadi — OAuth approve sahifasi ham xuddi shu email formatini ishlatishi
+  // kerak, aks holda signInWithPassword har doim "Login yoki parol noto'g'ri" beradi.
+  const cleanUser = loginRaw.toLowerCase().replace(/[^a-z0-9_.-]/g, "");
+  const candidates = loginRaw.includes("@")
+    ? [loginRaw]
+    : [`mrdrive.${cleanUser}@gmail.com`, `${loginRaw.toLowerCase()}@mrdrive.local`];
+  let authData = null;
+  for (const email of candidates) {
+    const { data, error } = await sb.auth.signInWithPassword({ email, password });
+    if (!error && data?.user?.id) {
+      authData = data;
+      break;
+    }
+  }
+  if (!authData?.user?.id) return null;
+  const meta = authData.user.user_metadata || {};
+  return { id: authData.user.id, name: meta.name || meta.username || loginRaw };
 }
 
 export default async function handler(req, res) {
