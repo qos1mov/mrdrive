@@ -176,7 +176,7 @@ export function applyCors(req, res) {
   res.setHeader("Access-Control-Allow-Methods", "GET, POST, DELETE, OPTIONS");
   res.setHeader(
     "Access-Control-Allow-Headers",
-    "Content-Type, Authorization, Mcp-Session-Id, MCP-Protocol-Version, Accept"
+    "Content-Type, Authorization, Mcp-Session-Id, MCP-Protocol-Version, Accept, X-MCP-Name, X-MCP-Token"
   );
   res.setHeader("Access-Control-Expose-Headers", "Mcp-Session-Id, WWW-Authenticate");
   if (req.method === "OPTIONS") {
@@ -220,7 +220,7 @@ export async function readFormOrJson(req) {
 
 export function verifyBearerAccessToken(req) {
   const auth = String(req.headers["authorization"] || "");
-  if (!auth.startsWith("Bearer ")) return null;
+  if (!auth.toLowerCase().startsWith("bearer ")) return null;
   const token = auth.slice(7).trim();
   const claims = verifyStateless(token, "access");
   if (!claims || !claims.uid) return null;

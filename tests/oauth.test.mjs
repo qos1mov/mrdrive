@@ -39,7 +39,7 @@ before(async () => {
 after(() => server.close());
 
 describe("mrdrive OAuth 2.1 + PKCE", () => {
-  it("rejects legacy ?name=&token= and returns 401 with WWW-Authenticate resource_metadata", async () => {
+  it("rejects invalid ?name=&token= and returns 401 with WWW-Authenticate resource_metadata", async () => {
     const res = await fetch(`${baseUrl}/api/mcp?name=mr&token=${"a".repeat(48)}`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -50,15 +50,22 @@ describe("mrdrive OAuth 2.1 + PKCE", () => {
     assert.ok(www.includes(`${baseUrl}/.well-known/oauth-protected-resource`));
   });
 
-  it("completes DCR (optional client_name) + PKCE S256 + refresh + MCP initialize/tools", async () => {
+  it("completes DCR + PKCE S256 + refresh + full MCP Hub sequence (initialize -> notifications/initialized -> tools/list)", async () => {
     const prm = await (await fetch(`${baseUrl}/.well-known/oauth-protected-resource`)).json();
     assert.equal(prm.resource, `${baseUrl}/api/mcp`);
 
     const asm = await (await fetch(`${baseUrl}/.well-known/oauth-authorization-server`)).json();
+    const redirectUri = "https://mcp-hub.example/api/oauth/connector-callback";
     const regRes = await fetch(asm.registration_endpoint, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ redirect_uris: ["https://claude.ai/api/mcp/auth_callback"] }),
+      body: JSON.stringify({
+        client_name: "MCP Hub (test)",
+        redirect_uris: [redirectUri],
+        grant_types: ["authorization_code", "refresh_token"],
+        response_types: ["code"],
+        token_endpoint_auth_method: "none",
+      }),
     });
     assert.equal(regRes.status, 201);
     const client = await regRes.json();
@@ -71,7 +78,7 @@ describe("mrdrive OAuth 2.1 + PKCE", () => {
       typ: "code",
       jti: crypto.randomBytes(16).toString("base64url"),
       cid: client.client_id,
-      uri: "https://claude.ai/api/mcp/auth_callback",
+      uri: redirectUri,
       cc: challenge,
       scope: "mcp",
       uid: userId,
@@ -85,13 +92,14 @@ describe("mrdrive OAuth 2.1 + PKCE", () => {
       body: new URLSearchParams({
         grant_type: "authorization_code",
         client_id: client.client_id,
-        redirect_uri: "https://claude.ai/api/mcp/auth_callback",
+        redirect_uri: redirectUri,
         code,
         code_verifier: verifier,
       }),
     });
     assert.equal(tokRes.status, 200);
     const tokens = await tokRes.json();
+    assert.equal(tokens.token_type, "Bearer");
 
     const refRes = await fetch(asm.token_endpoint, {
       method: "POST",
@@ -105,22 +113,111 @@ describe("mrdrive OAuth 2.1 + PKCE", () => {
     assert.equal(refRes.status, 200);
     const refTokens = await refRes.json();
 
+    // 1. initialize
+    const initRes = await fetch(`${baseUrl}/api/mcp`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Accept: "application/json, text/event-stream",
+        "MCP-Protocol-Version": "2025-03-26",
+        Authorization: `Bearer ${refTokens.access_token}`,
+      },
+      body: JSON.stringify({
+        jsonrpc: "2.0",
+        id: 1,
+        method: "initialize",
+        params: {
+          protocolVersion: "2025-03-26",
+          capabilities: {},
+          clientInfo: { name: "mcp-hub", version: "1.0.0" },
+        },
+      }),
+    });
+    assert.equal(initRes.status, 200);
+    const initText = await initRes.text();
+    assert.ok(initText.includes("mrdrive"));
+
+    // 2. notifications/initialized
+    const notifRes = await fetch(`${baseUrl}/api/mcp`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Accept: "application/json, text/event-stream",
+        "MCP-Protocol-Version": "2025-03-26",
+        Authorization: `Bearer ${refTokens.access_token}`,
+      },
+      body: JSON.stringify({
+        jsonrpc: "2.0",
+        method: "notifications/initialized",
+        params: {},
+      }),
+    });
+    assert.ok(notifRes.status === 200 || notifRes.status === 202 || notifRes.status === 204);
+
+    // 3. tools/list
     const mcpRes = await fetch(`${baseUrl}/api/mcp`, {
       method: "POST",
       headers: {
         "Content-Type": "application/json",
         Accept: "application/json, text/event-stream",
+        "MCP-Protocol-Version": "2025-03-26",
         Authorization: `Bearer ${refTokens.access_token}`,
       },
-      body: JSON.stringify({ jsonrpc: "2.0", id: 2, method: "tools/list" }),
+      body: JSON.stringify({ jsonrpc: "2.0", id: 2, method: "tools/list", params: {} }),
     });
     assert.equal(mcpRes.status, 200);
     const text = await mcpRes.text();
     assert.ok(text.includes("list_folders"));
+    assert.ok(text.includes("get"));
   });
-});
 
-it("accepts Vercel pre-parsed req.body object on /api/oauth/token form-urlencoded", async () => {
+  it("supports client_secret_basic and client_secret_post on /api/oauth/token", async () => {
+    const dcr = await fetch(`${baseUrl}/api/oauth/register`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        redirect_uris: ["https://claude.ai/api/mcp/auth_callback"],
+        token_endpoint_auth_method: "client_secret_basic",
+      }),
+    });
+    assert.equal(dcr.status, 201);
+    const client = await dcr.json();
+    assert.ok(client.client_secret);
+
+    const verifier = crypto.randomBytes(32).toString("base64url");
+    const challenge = crypto.createHash("sha256").update(verifier).digest("base64url");
+    const code = signStateless({
+      typ: "code",
+      jti: crypto.randomBytes(16).toString("base64url"),
+      cid: client.client_id,
+      uri: "https://claude.ai/api/mcp/auth_callback",
+      cc: challenge,
+      scope: "mcp",
+      uid: "00000000-0000-0000-0000-000000000002",
+      uname: "mr",
+      exp: Date.now() + 60_000,
+    });
+
+    const basic = Buffer.from(`${encodeURIComponent(client.client_id)}:${encodeURIComponent(client.client_secret)}`).toString("base64");
+    const tokRes = await fetch(`${baseUrl}/api/oauth/token`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/x-www-form-urlencoded",
+        Authorization: `Basic ${basic}`,
+      },
+      body: new URLSearchParams({
+        grant_type: "authorization_code",
+        redirect_uri: "https://claude.ai/api/mcp/auth_callback",
+        code,
+        code_verifier: verifier,
+      }),
+    });
+    assert.equal(tokRes.status, 200);
+    const body = await tokRes.json();
+    assert.ok(body.access_token);
+  });
+
+  it("accepts Vercel pre-parsed req.body object on /api/oauth/token form-urlencoded", async () => {
     const dcr = await fetch(`${baseUrl}/api/oauth/register`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -140,7 +237,6 @@ it("accepts Vercel pre-parsed req.body object on /api/oauth/token form-urlencode
       uname: "mr",
       exp: Date.now() + 60_000,
     });
-    const { default: handler } = await import("../api/oauth.js");
     let status = 0;
     let raw = "";
     const req = {
@@ -160,8 +256,9 @@ it("accepts Vercel pre-parsed req.body object on /api/oauth/token form-urlencode
       writeHead(s) { status = s; },
       end(chunk) { raw = String(chunk || ""); },
     };
-    await handler(req, res);
+    await oauthHandler(req, res);
     assert.equal(status, 200);
     const body = JSON.parse(raw);
     assert.ok(body.access_token);
   });
+});

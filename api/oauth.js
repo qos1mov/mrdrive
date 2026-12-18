@@ -49,6 +49,7 @@ function renderAuthorizeHtml() {
   button.secondary { background: var(--soft); color: var(--text); }
   button:disabled { opacity: .55; cursor: default; }
   .err { margin-top: 12px; font-size: 13px; color: #ef4444; min-height: 18px; }
+  .hint { margin-top: 8px; font-size: 12px; color: var(--muted); }
 </style>
 </head>
 <body>
@@ -58,11 +59,12 @@ function renderAuthorizeHtml() {
     <div class="client" id="clientInfo">Mijoz tekshirilmoqda...</div>
     <form id="authForm">
       <div id="credFields">
-        <label for="loginId">Email yoki username</label>
+        <label for="loginId">Foydalanuvchi nomi, ism yoki email</label>
         <input id="loginId" type="text" autocomplete="username" />
         <label for="password">Parol</label>
         <input id="password" type="password" autocomplete="current-password" />
       </div>
+      <div class="hint" id="sessionHint" style="display:none;">Faol MRdrive sessiyasi aniqlandi — "Ruxsat berish" tugmasini bosing.</div>
       <div class="btns">
         <button type="button" class="secondary" id="denyBtn">Bekor qilish</button>
         <button type="submit" id="approveBtn">Ruxsat berish</button>
@@ -76,6 +78,7 @@ function renderAuthorizeHtml() {
   const clientId = params.get("client_id") || "";
   const redirectUri = params.get("redirect_uri") || "";
   const state = params.get("state") || "";
+  const scope = params.get("scope") || "mcp";
   const codeChallenge = params.get("code_challenge") || "";
   const codeChallengeMethod = params.get("code_challenge_method") || "S256";
   const infoEl = document.getElementById("clientInfo");
@@ -83,6 +86,7 @@ function renderAuthorizeHtml() {
   const approveBtn = document.getElementById("approveBtn");
   const denyBtn = document.getElementById("denyBtn");
   const credFields = document.getElementById("credFields");
+  const sessionHint = document.getElementById("sessionHint");
 
   if (!clientId || !redirectUri || !codeChallenge || codeChallengeMethod !== "S256") {
     infoEl.textContent = "Noto'g'ri OAuth 2.1 parametrlari.";
@@ -96,7 +100,9 @@ function renderAuthorizeHtml() {
       const k = localStorage.key(i) || "";
       if (k.startsWith("sb-") && k.endsWith("-auth-token")) {
         const parsed = JSON.parse(localStorage.getItem(k) || "{}");
-        if (parsed && parsed.access_token) {
+        const expSec = Number(parsed?.expires_at || 0);
+        const isExpired = expSec > 0 && expSec * 1000 <= Date.now() + 15000;
+        if (parsed && parsed.access_token && !isExpired) {
           sbSessionToken = parsed.access_token;
           break;
         }
@@ -106,6 +112,7 @@ function renderAuthorizeHtml() {
 
   if (sbSessionToken) {
     credFields.style.display = "none";
+    sessionHint.style.display = "block";
   }
 
   try {
@@ -144,6 +151,7 @@ function renderAuthorizeHtml() {
           client_id: clientId,
           redirect_uri: redirectUri,
           state,
+          scope,
           code_challenge: codeChallenge,
           code_challenge_method: codeChallengeMethod,
           login: document.getElementById("loginId").value.trim(),
@@ -155,6 +163,11 @@ function renderAuthorizeHtml() {
         if (sbSessionToken) {
           sbSessionToken = "";
           credFields.style.display = "block";
+          sessionHint.style.display = "none";
+          errEl.textContent = "Sessiya muddati tugagan — login va parolingizni kiriting.";
+          approveBtn.disabled = false;
+          document.getElementById("loginId").focus();
+          return;
         }
         errEl.textContent = d.error_description || d.error || "Kirish rad etildi.";
         approveBtn.disabled = false;
@@ -172,9 +185,36 @@ function renderAuthorizeHtml() {
 </html>`;
 }
 
-async function resolveUserFromApproveRequest(req, body) {
+async function resolveEmailViaAdmin(supabaseUrl, serviceRoleKey, loginRaw) {
+  if (!supabaseUrl || !serviceRoleKey) return [];
+  try {
+    const adminSb = createClient(supabaseUrl, serviceRoleKey, {
+      auth: { autoRefreshToken: false, persistSession: false },
+    });
+    const needle = loginRaw.trim().toLowerCase();
+    const { data, error } = await adminSb.auth.admin.listUsers({ page: 1, perPage: 200 });
+    if (error || !Array.isArray(data?.users)) return [];
+    const matched = [];
+    for (const u of data.users) {
+      if (!u?.email) continue;
+      const meta = u.user_metadata || {};
+      const uEmail = String(u.email).trim().toLowerCase();
+      const uName = String(meta.username || "").trim().toLowerCase();
+      const dName = String(meta.name || "").trim().toLowerCase();
+      if (uEmail === needle || (uName && uName === needle) || (dName && dName === needle)) {
+        matched.push(u.email);
+      }
+    }
+    return matched;
+  } catch {
+    return [];
+  }
+}
+
+export async function resolveUserFromApproveRequest(req, body) {
   const supabaseUrl = process.env.SUPABASE_URL;
   const supabaseAnonKey = process.env.SUPABASE_ANON_KEY;
+  const serviceRoleKey = process.env.SUPABASE_SERVICE_ROLE_KEY;
   if (!supabaseUrl || !supabaseAnonKey) {
     throw new Error("SUPABASE_URL yoki SUPABASE_ANON_KEY sozlanmagan");
   }
@@ -183,37 +223,55 @@ async function resolveUserFromApproveRequest(req, body) {
   });
 
   const authHeader = String(req.headers["authorization"] || "");
-  if (authHeader.startsWith("Bearer ")) {
+  if (authHeader.toLowerCase().startsWith("bearer ")) {
     const sbToken = authHeader.slice(7).trim();
-    const { data, error } = await sb.auth.getUser(sbToken);
-    if (!error && data?.user?.id) {
-      const meta = data.user.user_metadata || {};
-      return { id: data.user.id, name: meta.name || meta.username || data.user.email || "user" };
+    if (sbToken) {
+      const { data, error } = await sb.auth.getUser(sbToken);
+      if (!error && data?.user?.id) {
+        const meta = data.user.user_metadata || {};
+        return { id: data.user.id, name: meta.name || meta.username || data.user.email || "user" };
+      }
     }
   }
 
-  const loginRaw = String(body.login || body.email || "").trim();
+  const loginRaw = String(body.login || body.email || body.username || "").trim();
   const password = String(body.password || "");
   if (!loginRaw || !password) return null;
-  // MRdrive web-ilovasi (login/index.html) foydalanuvchini
-  // "mrdrive.{username}@gmail.com" ko'rinishidagi fake email bilan ro'yxatdan
-  // o'tkazadi — OAuth approve sahifasi ham xuddi shu email formatini ishlatishi
-  // kerak, aks holda signInWithPassword har doim "Login yoki parol noto'g'ri" beradi.
+
   const cleanUser = loginRaw.toLowerCase().replace(/[^a-z0-9_.-]/g, "");
-  const candidates = loginRaw.includes("@")
+  const initialCandidates = loginRaw.includes("@")
     ? [loginRaw]
-    : [`mrdrive.${cleanUser}@gmail.com`, `${loginRaw.toLowerCase()}@mrdrive.local`];
-  let authData = null;
-  for (const email of candidates) {
+    : [
+        ...(cleanUser ? [`mrdrive.${cleanUser}@gmail.com`] : []),
+        `${loginRaw.toLowerCase()}@mrdrive.local`,
+      ];
+
+  const tried = new Set();
+  for (const email of initialCandidates) {
+    const key = email.toLowerCase();
+    if (tried.has(key)) continue;
+    tried.add(key);
     const { data, error } = await sb.auth.signInWithPassword({ email, password });
     if (!error && data?.user?.id) {
-      authData = data;
-      break;
+      const meta = data.user.user_metadata || {};
+      return { id: data.user.id, name: meta.name || meta.username || loginRaw };
     }
   }
-  if (!authData?.user?.id) return null;
-  const meta = authData.user.user_metadata || {};
-  return { id: authData.user.id, name: meta.name || meta.username || loginRaw };
+
+  // Admin fallback: foydalanuvchi `name` yoki boshqa email formatida ro'yxatdan o'tgan bo'lsa
+  const adminEmails = await resolveEmailViaAdmin(supabaseUrl, serviceRoleKey, loginRaw);
+  for (const email of adminEmails) {
+    const key = email.toLowerCase();
+    if (tried.has(key)) continue;
+    tried.add(key);
+    const { data, error } = await sb.auth.signInWithPassword({ email, password });
+    if (!error && data?.user?.id) {
+      const meta = data.user.user_metadata || {};
+      return { id: data.user.id, name: meta.name || meta.username || loginRaw };
+    }
+  }
+
+  return null;
 }
 
 export default async function handler(req, res) {
